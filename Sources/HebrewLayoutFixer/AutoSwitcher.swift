@@ -165,7 +165,7 @@ final class AutoSwitcher {
 
     private func revert(_ fix: Fix) {
         lastFix = nil
-        ignored.formUnion(fix.original)
+        ignored.formUnion(zip(fix.original, fix.converted).filter { $0 != $1 }.map(\.0)) // not the Shift words
         let convertedCount = fix.converted.reduce(0) { $0 + $1.count } + fix.converted.count // incl. trailing Space
         replace(charCount: convertedCount, with: fix.original.joined(separator: " ") + " ")
         InputSourceManager.selectLayout(for: fix.direction == .englishToHebrew ? .hebrewToEnglish : .englishToHebrew)
@@ -187,23 +187,38 @@ final class AutoSwitcher {
     /// Given the words finished so far (latest last), decides whether the trailing
     /// words were typed in the wrong layout and returns the run to convert.
     static func fix(for words: [String], ignored: Set<String> = []) -> Fix? {
+        guard let latest = words.last, !isShifted(latest) else { return nil }
         // Latest first; stop at the first word that can't be a wrong-layout word.
-        var run: [(word: String, reading: Reading)] = []
+        // A word typed with Shift held stays as is (reading nil) and doesn't break the run.
+        var run: [(word: String, reading: Reading?)] = []
+        var direction: ConversionDirection?
         for word in words.reversed() {
+            if isShifted(word) { run.insert((word, nil), at: 0); continue }
             guard !ignored.contains(word), let r = reading(for: word), r.targetIsWord,
-                  run.first.map({ $0.reading.direction == r.direction }) ?? true else { break }
+                  direction.map({ $0 == r.direction }) ?? true else { break }
+            direction = r.direction
             run.insert((word, r), at: 0)
         }
-        let lastWords = run.suffix(runLength)
-        guard lastWords.count == runLength,
-              lastWords.filter({ !$0.reading.sourceIsWord }).count >= minGibberish else { return nil }
+        let lastWords = run.compactMap(\.reading).suffix(runLength)
+        guard let direction, lastWords.count == runLength,
+              lastWords.filter({ !$0.sourceIsWord }).count >= minGibberish else { return nil }
 
         // Earlier words join the run too, but a word that is real as typed only joins
         // if nothing came before it: in "יש deploy …" the "יש" is Hebrew, not "ha".
         if run.count < words.count {
-            while run.count > runLength, let first = run.first, first.reading.sourceIsWord { run.removeFirst() }
+            while run.compactMap(\.reading).count > runLength, let first = run.first,
+                  first.reading?.sourceIsWord ?? true { run.removeFirst() }
         }
-        return Fix(original: run.map(\.word), converted: run.map(\.reading.converted), direction: run[0].reading.direction)
+        while let first = run.first, first.reading == nil { run.removeFirst() } // nothing to retype there
+        return Fix(original: run.map(\.word), converted: run.map { $0.reading?.converted ?? $0.word }, direction: direction)
+    }
+
+    /// Typed with Shift held: capitals only ("DEPLOY", "API", "S3"). That's English on
+    /// purpose — in the Hebrew layout Shift types English capitals — so it's never converted.
+    static func isShifted(_ word: String) -> Bool {
+        let core = word.filter { !passthrough.contains($0) }
+        return core.contains { $0.isASCII && $0.isUppercase }
+            && core.allSatisfy { $0.isASCII && ($0.isUppercase || $0.isNumber) }
     }
 
     // MARK: - Single-word reading

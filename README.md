@@ -12,6 +12,7 @@
 
 - `cut bcsue t,` ← "בוא נבדוק את"
 - `טםו גם מםא` ← "you do not"
+- מילה באנגלית באותיות גדולות באמצע (`akuo DEPLOY kfuk`) נשארת כמו שהיא ולא עוצרת את ההחלפה.
 - **Backspace מיד אחרי ההחלפה** מבטל אותה.
 - מילה אחת או שתיים לא מוחלפות לבד. בשבילן יש קיצור מקלדת.
 - כבוי אוטומטית בטרמינלים ובעורכי קוד.
@@ -91,8 +92,8 @@ A small, free macOS menu-bar app that fixes text typed in the wrong keyboard lay
 
 **Automatic mode.** After three consecutive words typed in the wrong layout (each one a
 real word once converted, at least two of them gibberish as typed), the whole run is
-retyped in the right language and the keyboard layout switches. Backspace right after
-undoes it. One or two words are never changed on their own. Off in terminals and
+retyped in the right language and the keyboard layout switches. A word in English capitals in the middle (`akuo DEPLOY kfuk`) is kept as is and doesn't stop
+the fix. Backspace right after undoes it. One or two words are never changed on their own. Off in terminals and
 code editors. Toggle it from the menu.
 
 **Manual fix: ⌘⇧H.** It converts the selected text, or the whole field when nothing is selected.
