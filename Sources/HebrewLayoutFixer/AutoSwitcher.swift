@@ -25,6 +25,15 @@ final class AutoSwitcher {
         "com.apple.dt.Xcode", "com.sublimetext.4", "dev.zed.Zed", "com.exafunction.windsurf",
     ]
     private static let excludedBundlePrefixes = ["com.jetbrains."]
+    /// The keys LayoutMap covers (letters and the punctuation that is a Hebrew letter).
+    private static let layoutKeyCodes: Set<Int> = [
+        kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_E, kVK_ANSI_R, kVK_ANSI_T, kVK_ANSI_Y, kVK_ANSI_U, kVK_ANSI_I, kVK_ANSI_O, kVK_ANSI_P,
+        kVK_ANSI_LeftBracket, kVK_ANSI_RightBracket,
+        kVK_ANSI_A, kVK_ANSI_S, kVK_ANSI_D, kVK_ANSI_F, kVK_ANSI_G, kVK_ANSI_H, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L,
+        kVK_ANSI_Semicolon, kVK_ANSI_Quote,
+        kVK_ANSI_Z, kVK_ANSI_X, kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_B, kVK_ANSI_N, kVK_ANSI_M,
+        kVK_ANSI_Comma, kVK_ANSI_Period, kVK_ANSI_Slash,
+    ]
 
     var isEnabled: Bool {
         get { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
@@ -137,6 +146,8 @@ final class AutoSwitcher {
             var chars = [UniChar](repeating: 0, count: 4)
             event.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length, unicodeString: &chars)
             let typed = String(utf16CodeUnits: chars, count: length)
+            // Shift + a letter key types nothing in the Hebrew layout: the field is unchanged, keep going.
+            if typed.isEmpty, flags.contains(.maskShift), Self.layoutKeyCodes.contains(keyCode) { return pass }
             // Return, Tab, arrows, Escape etc. produce control characters or nothing.
             if typed.isEmpty || typed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
                 reset()
@@ -236,15 +247,17 @@ final class AutoSwitcher {
     private static let passthrough: Set<Character> = ["?", "!"]
 
     /// How one word reads on its own. nil = can't be a wrong-layout word at all
-    /// (mixed scripts, uppercase, digits, too long).
+    /// (mixed scripts, digits, too long).
     static func reading(for word: String) -> Reading? {
         guard word.count <= 30 else { return nil }
         let core = word.filter { !passthrough.contains($0) }
         guard !core.isEmpty else { return nil }
 
         let direction: ConversionDirection
-        if core.allSatisfy({ LayoutMap.englishToHebrew[$0] != nil }) && core.contains(where: { $0.isASCII && $0.isLetter }) {
-            direction = .englishToHebrew // also rejects uppercase (names, acronyms)
+        // A capital typed with Shift reads like its small letter; the dictionary still keeps names out.
+        if core.allSatisfy({ $0.isASCII && LayoutMap.englishToHebrew[Character($0.lowercased())] != nil })
+            && core.contains(where: { $0.isASCII && $0.isLetter }) {
+            direction = .englishToHebrew
         } else if core.allSatisfy({ LayoutMap.hebrewToEnglish[$0] != nil }) && core.contains(where: isHebrewLetter) {
             direction = .hebrewToEnglish
         } else {
