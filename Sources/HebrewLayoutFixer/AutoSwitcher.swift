@@ -138,7 +138,8 @@ final class AutoSwitcher {
             guard !word.isEmpty else { reset(); return pass } // double space ends a run
             history.append(word)
             if history.count > Self.maxRunWords { history.removeFirst() }
-            guard let fix = Self.fix(for: history, ignored: ignored) else { return pass }
+            // With Caps Lock on, capitals are just how everything comes out — not English on purpose.
+            guard let fix = Self.fix(for: history, ignored: ignored, capsLock: flags.contains(.maskAlphaShift)) else { return pass }
             apply(fix)
             return nil // the swallowed Space is retyped after the converted words
 
@@ -242,7 +243,8 @@ final class AutoSwitcher {
 
     /// Given the words finished so far (latest last), decides whether the trailing
     /// words were typed in the wrong layout and returns the run to convert.
-    static func fix(for words: [String], ignored: Set<String> = []) -> Fix? {
+    static func fix(for words: [String], ignored: Set<String> = [], capsLock: Bool = false) -> Fix? {
+        let isShifted = { (word: String) in !capsLock && Self.isShifted(word) }
         guard let latest = words.last, !isShifted(latest) else { return nil }
         // Latest first; stop at the first word that can't be a wrong-layout word.
         // A word typed with Shift held stays as is (reading nil) and doesn't break the run.
@@ -316,7 +318,8 @@ final class AutoSwitcher {
         // The Hebrew dictionary accepts almost anything with a geresh as an abbreviation.
         let geresh = direction == .englishToHebrew && target.contains("\u{05F3}")
         let targetIsWord = !target.isEmpty && !geresh && isWord(target, language: targetLang)
-        let sourceIsWord = !source.isEmpty && isWord(source, language: sourceLang)
+        // The spell checker lets any all-capitals word through (acronyms): "AKUO" is checked as "akuo".
+        let sourceIsWord = !source.isEmpty && isWord(source.lowercased(), language: sourceLang)
         return Reading(converted: converted, direction: direction, targetIsWord: targetIsWord, sourceIsWord: sourceIsWord)
     }
 
