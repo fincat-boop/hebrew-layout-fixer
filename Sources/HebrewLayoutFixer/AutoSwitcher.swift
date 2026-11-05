@@ -1,5 +1,6 @@
 import Cocoa
 import Carbon.HIToolbox
+import IOKit.hidsystem
 
 /// Watches typing and, when the last three words were typed in the wrong layout
 /// (each a real word once converted, at least two of them gibberish as typed),
@@ -55,6 +56,7 @@ final class AutoSwitcher {
     private var lastFix: Fix?
     /// Words the user reverted with Backspace — never auto-fixed again this session.
     private var ignored = Set<String>()
+    private var loggedCapsMismatch = false
 
     // MARK: - Event tap lifecycle
 
@@ -145,7 +147,15 @@ final class AutoSwitcher {
             var length = 0
             var chars = [UniChar](repeating: 0, count: 4)
             event.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length, unicodeString: &chars)
-            let typed = String(utf16CodeUnits: chars, count: length)
+            var typed = String(utf16CodeUnits: chars, count: length)
+            // Caps Lock in the Hebrew layout types English letters; read what the layout really types.
+            if flags.contains(.maskAlphaShift), let actual = Self.layoutText(keyCode: keyCode, flags: flags) {
+                if actual != typed, !loggedCapsMismatch {
+                    loggedCapsMismatch = true
+                    Log.write("AutoSwitcher: Caps Lock — event text differs from the layout, using the layout")
+                }
+                typed = actual
+            }
             // Shift + a letter key types nothing in the Hebrew layout: the field is unchanged, keep going.
             if typed.isEmpty, flags.contains(.maskShift), Self.layoutKeyCodes.contains(keyCode) { return pass }
             // Return, Tab, arrows, Escape etc. produce control characters or nothing.
@@ -169,9 +179,44 @@ final class AutoSwitcher {
         let typedCount = fix.original.reduce(0) { $0 + $1.count } + fix.original.count - 1
         replace(charCount: typedCount, with: fix.converted.joined(separator: " ") + " ")
         InputSourceManager.selectLayout(for: fix.direction)
+        // Caps Lock is what typed English in the Hebrew layout — off, so typing goes on in Hebrew.
+        let capsWasOn = fix.direction == .englishToHebrew && CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift)
+        if capsWasOn { Self.setCapsLock(false) }
         history = [] // the field now holds the corrected text
         lastFix = fix
-        Log.write("AutoSwitcher: auto-fixed \(fix.original.count) word(s) (\(fix.direction))")
+        Log.write("AutoSwitcher: auto-fixed \(fix.original.count) word(s) (\(fix.direction))\(capsWasOn ? ", Caps Lock off" : "")")
+    }
+
+    /// What the current layout types for this key with Shift / Caps Lock as in `flags`.
+    private static func layoutText(keyCode: Int, flags: CGEventFlags) -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let ptr = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(ptr).takeUnretainedValue() as Data
+        var modifiers = 0
+        if flags.contains(.maskAlphaShift) { modifiers |= alphaLock }
+        if flags.contains(.maskShift) { modifiers |= shiftKey }
+        return data.withUnsafeBytes { raw -> String? in
+            guard let layout = raw.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return nil }
+            var deadKeys: UInt32 = 0
+            var length = 0
+            var chars = [UniChar](repeating: 0, count: 4)
+            let status = UCKeyTranslate(layout, UInt16(keyCode), UInt16(kUCKeyActionDown), UInt32((modifiers >> 8) & 0xFF),
+                                        UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                                        &deadKeys, 4, &length, &chars)
+            return status == noErr ? String(utf16CodeUnits: chars, count: length) : nil
+        }
+    }
+
+    private static func setCapsLock(_ on: Bool) {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass))
+        defer { IOObjectRelease(service) }
+        var connect: io_connect_t = 0
+        guard IOServiceOpen(service, mach_task_self_, UInt32(kIOHIDParamConnectType), &connect) == KERN_SUCCESS else {
+            Log.write("AutoSwitcher: couldn't reach Caps Lock")
+            return
+        }
+        IOHIDSetModifierLockState(connect, Int32(kIOHIDCapsLockState), on)
+        IOServiceClose(connect)
     }
 
     private func revert(_ fix: Fix) {
