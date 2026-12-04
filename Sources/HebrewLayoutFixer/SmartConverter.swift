@@ -10,7 +10,7 @@ enum SmartConverter {
     }
 
     /// `force`: the user selected this text, so if no word looks wrong, convert all of it.
-    static func convert(_ text: String, force: Bool, reading: (String) -> AutoSwitcher.Reading?) -> Result {
+    static func convert(_ text: String, pair: LayoutPair, force: Bool, reading: (String) -> Reading?) -> Result {
         // Words and the whitespace between them, in order.
         var parts: [String] = []
         for char in text {
@@ -21,27 +21,28 @@ enum SmartConverter {
             }
         }
         let wordIndexes = parts.indices.filter { !parts[$0].first!.isWhitespace }
-        let hasHebrew = text.contains(where: AutoSwitcher.isHebrewLetter)
+        let hasSecond = pair.hasLetters(of: pair.second, in: text)
 
-        var words: [(index: Int, reading: AutoSwitcher.Reading, score: Int)] = []
+        var words: [(index: Int, reading: Reading, score: Int)] = []
         var changed: ConversionDirection?
         for index in wordIndexes {
             let word = parts[index]
-            if let fixed = fixMixed(word, reading: reading) {
+            if let fixed = fixMixed(word, pair, reading: reading) {
                 parts[index] = fixed
-                changed = .englishToHebrew
+                changed = .toSecond
                 continue
             }
-            // "API" inside Hebrew text is English on purpose; a dot inside a word is a URL.
-            if hasHebrew && AutoSwitcher.isShifted(word) { continue }
-            guard !isAddress(word), let r = reading(word) else { continue }
+            // "API" inside Hebrew text is English on purpose; a dot inside a word is a URL
+            // (in Hebrew; elsewhere those keys are ordinary letters).
+            if hasSecond && pair.isShifted(word) { continue }
+            guard !(pair.second.language == "he" && isAddress(word)), let r = reading(word) else { continue }
             words.append((index, r, r.score))
         }
 
         for unknownScore in [0, 1] where changed == nil {
             let scores = words.map { word -> Int in
                 let lowercase = parts[word.index].first?.isUppercase != true
-                return word.score == 0 && word.reading.couldBeHebrewSlang && lowercase ? unknownScore : word.score
+                return word.score == 0 && word.reading.couldBeSlang && lowercase ? unknownScore : word.score
             }
             for (word, convert) in zip(words, decide(words.map(\.reading.direction), scores)) where convert {
                 parts[word.index] = word.reading.converted
@@ -49,8 +50,8 @@ enum SmartConverter {
             }
         }
         if changed == nil, force || wordIndexes.count == 1 || !words.contains(where: { $0.score < 0 }),
-           let direction = LayoutMap.detectDirection(for: text) {
-            return Result(text: LayoutMap.convert(text, direction: direction), direction: direction)
+           let direction = pair.detectDirection(for: text) {
+            return Result(text: pair.convert(text, direction), direction: direction)
         }
         return Result(text: parts.joined(), direction: changed)
     }
@@ -79,10 +80,9 @@ enum SmartConverter {
     }
 
     /// "kשלום"-style words: a letter typed just before the layout switched.
-    private static func fixMixed(_ word: String, reading: (String) -> AutoSwitcher.Reading?) -> String? {
-        guard word.contains(where: AutoSwitcher.isHebrewLetter),
-              word.contains(where: { $0.isASCII && $0.isLetter }) else { return nil }
-        let fixed = String(word.map { $0.isASCII && $0.isLetter ? LayoutMap.englishToHebrew[Character($0.lowercased())] ?? $0 : $0 })
+    private static func fixMixed(_ word: String, _ pair: LayoutPair, reading: (String) -> Reading?) -> String? {
+        guard pair.hasLetters(of: pair.first, in: word), pair.hasLetters(of: pair.second, in: word) else { return nil }
+        let fixed = word.unicodeScalars.map { pair.first.owns($0) ? pair.convert(String($0), .toSecond) : String($0) }.joined()
         return reading(fixed)?.sourceIsWord == true ? fixed : nil
     }
 

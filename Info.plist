@@ -5,13 +5,13 @@
     <key>CFBundleName</key>
     <string>מתקן שפה</string>
     <key>CFBundleDisplayName</key>
-    <string>מתקן שפה (עברית/אנגלית)</string>
+    <string>מתקן שפה · Layout Fixer</string>
     <key>CFBundleIdentifier</key>
     <string>com.local.hebrewlayoutfixer</string>
     <key>CFBundleVersion</key>
-    <string>1.6</string>
+    <string>2.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.6</string>
+    <string>2.0</string>
     <key>CFBundleExecutable</key>
     <string>HebrewLayoutFixer</string>
     <key>CFBundlePackageType</key>
@@ -23,6 +23,6 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAccessibilityUsageDescription</key>
-    <string>האפליקציה זקוקה לגישת נגישות כדי להחליף את הטקסט המסומן בכל אפליקציה אחרת.</string>
+    <string>נדרשת גישה כדי לתקן טקסט באפליקציות אחרות. Needed to fix text in other apps.</string>
 </dict>
 </plist>

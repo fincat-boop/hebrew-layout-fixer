@@ -63,7 +63,7 @@ enum TextReplacer {
         Log.write("fixEntireFieldViaAccessibility: field has \(fullText.count) chars")
 
         let result = smartConvert(fullText, force: false)
-        guard let direction = result.direction else {
+        guard let layout = result.layout else {
             Log.write("fixEntireFieldViaAccessibility: no wrong-layout words, left as is")
             return true // handled (nothing to do), don't fall back
         }
@@ -81,7 +81,7 @@ enum TextReplacer {
             Log.write("fixEntireFieldViaAccessibility: readback unchanged — set was silently ignored, falling back")
             return false
         }
-        InputSourceManager.selectLayout(for: direction)
+        layout.select()
         return true
     }
 
@@ -106,7 +106,7 @@ enum TextReplacer {
         Log.write("fixViaAccessibility: selection has \(selectedText.count) chars")
 
         let result = smartConvert(selectedText, force: true)
-        guard let direction = result.direction else {
+        guard let layout = result.layout else {
             Log.write("fixViaAccessibility: no clear direction - beeping")
             NSSound.beep()
             return true // handled (nothing to do), don't fall back to clipboard
@@ -128,7 +128,7 @@ enum TextReplacer {
             Log.write("fixViaAccessibility: readback still shows original text — set was silently ignored, falling back to clipboard")
             return false
         }
-        InputSourceManager.selectLayout(for: direction)
+        layout.select()
         return true
     }
 
@@ -165,14 +165,14 @@ enum TextReplacer {
         let result = smartConvert(copiedText, force: !wholeField)
         // Whole field with nothing to fix: the same text is pasted back, because leaving
         // everything selected would let the next key typed erase it.
-        guard result.direction != nil || wholeField else {
+        guard result.layout != nil || wholeField else {
             Log.write("copyConvertPaste: no clear direction - beeping")
             restore(originalContents, to: pasteboard)
             NSSound.beep()
             return true // something WAS selected, we just couldn't tell a direction
         }
         let converted = result.text
-        Log.write("copyConvertPaste: pasting\(result.direction == nil ? " (no wrong-layout words, unchanged)" : "")")
+        Log.write("copyConvertPaste: pasting\(result.layout == nil ? " (no wrong-layout words, unchanged)" : "")")
 
         pasteboard.clearContents()
         pasteboard.setString(converted, forType: .string)
@@ -186,15 +186,18 @@ enum TextReplacer {
         // stale content instead.
         usleep(600_000)
         restore(originalContents, to: pasteboard)
-        if let direction = result.direction { InputSourceManager.selectLayout(for: direction) }
+        result.layout?.select()
         return true
     }
 
     /// The spell checker belongs to the main thread; one hop per word keeps typing smooth on long texts.
-    private static func smartConvert(_ text: String, force: Bool) -> SmartConverter.Result {
-        SmartConverter.convert(text, force: force) { word in
-            DispatchQueue.main.sync { AutoSwitcher.reading(for: word) }
+    /// `layout` is the one to go on typing in. nil = nothing needed fixing.
+    private static func smartConvert(_ text: String, force: Bool) -> (text: String, layout: KeyboardLayout?) {
+        guard let pair = DispatchQueue.main.sync(execute: { LayoutPair.current }) else { return (text, nil) }
+        let result = SmartConverter.convert(text, pair: pair, force: force) { word in
+            DispatchQueue.main.sync { pair.reading(for: word) }
         }
+        return (result.text, result.direction.map(pair.layout(after:)))
     }
 
     private static func restore(_ contents: String?, to pasteboard: NSPasteboard) {
@@ -217,10 +220,12 @@ enum TextReplacer {
 enum PermissionPrompt {
     static func showAccessibilityAlert() {
         let alert = NSAlert()
-        alert.messageText = "נדרשת הרשאת נגישות"
-        alert.informativeText = "כדי שהתוסף יוכל להחליף את הטקסט המסומן, יש לאשר לו גישה תחת הגדרות המערכת ← פרטיות ואבטחה ← נגישות."
-        alert.addButton(withTitle: "פתח הגדרות מערכת")
-        alert.addButton(withTitle: "ביטול")
+        alert.messageText = L10n.text("נדרשת הרשאת נגישות", "Accessibility access needed")
+        alert.informativeText = L10n.text(
+            "כדי לתקן טקסט באפליקציות אחרות, יש לאשר גישה תחת הגדרות המערכת ← פרטיות ואבטחה ← נגישות.",
+            "To fix text in other apps, allow access in System Settings → Privacy & Security → Accessibility.")
+        alert.addButton(withTitle: L10n.text("פתח הגדרות מערכת", "Open System Settings"))
+        alert.addButton(withTitle: L10n.text("ביטול", "Cancel"))
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
             let options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]

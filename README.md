@@ -1,9 +1,19 @@
-# מתקן שפה — Hebrew/English Layout Fixer for macOS
+# מתקן שפה — Layout Fixer for macOS
 
 [English below](#english)
 
 אפליקציה קטנה וחינמית לשורת התפריט במק, שמתקנת טקסט שנכתב בשפת מקלדת לא נכונה:
 `akuo` ← "שלום", `יקךךם` ← "hello".
+
+## שפות
+
+האפליקציה קוראת מהגדרות המערכת אילו מקלדות מותקנות, ומתאימה את עצמה. עם שתי מקלדות אין מה
+להגדיר; עם שלוש ומעלה בוחרים צמד בתפריט.
+
+- **נבדקו:** אנגלית עם עברית, רוסית, ערבית או יוונית.
+- **שפות עם אלפבית אחר** (אוקראינית, בולגרית, פרסית ועוד): תיקון ידני. ההחלפה האוטומטית פועלת רק אם
+  למק יש מילון לשפה.
+- **לא נתמך:** שתי שפות עם אותן אותיות (אנגלית וצרפתית), וסינית, יפנית וקוריאנית.
 
 ## מה היא עושה
 
@@ -69,13 +79,14 @@ cd hebrew-layout-fixer
 
 ## דרישות
 
-macOS 12 ומעלה. מקלדות "Hebrew" ו-"ABC" (או U.S.) מוגדרות במערכת.
+macOS 12 ומעלה, ושתי מקלדות עם אלפבית שונה.
 
 ## התאמה
 
 - קיצור המקלדת: `keyCode` ו-`modifiers` ב-`Sources/HebrewLayoutFixer/HotKeyManager.swift`.
 - אפליקציות שבהן ההחלפה האוטומטית כבויה: `excludedBundleIDs` ב-`AutoSwitcher.swift`.
-- רגישות הזיהוי: `runLength` ו-`minGibberish` ב-`AutoSwitcher.swift`.
+- רגישות הזיהוי: `runLength` ו-`minGibberish` ב-`WordReading.swift`.
+- בדיקות: `./scripts/test.sh`.
 
 ## רישיון
 
@@ -87,8 +98,14 @@ MIT. חופשי לשימוש, לשינוי ולהפצה.
 
 ## English
 
-A small, free macOS menu-bar app that fixes text typed in the wrong keyboard layout
-(Hebrew ⇄ English, standard Israeli layout): `akuo` → "שלום", `יקךךם` → "hello".
+A small, free macOS menu-bar app that fixes text typed in the wrong keyboard layout:
+`ghbdtn` → "привет", `akuo` → "שלום", `руддщ` → "hello".
+
+**Languages.** It reads the keyboards turned on in System Settings, so with two there is nothing to
+set up; with three or more, pick a pair in the menu. Tested: English with Hebrew, Russian, Arabic or
+Greek. Other alphabets (Ukrainian, Bulgarian, Persian…) get the manual fix, and automatic mode when
+macOS has a dictionary for them. Not supported: two languages that share an alphabet
+(English/French), and Chinese, Japanese and Korean.
 
 **Automatic mode.** After three consecutive words typed in the wrong layout (each one a
 real word once converted, at least two of them gibberish as typed), the whole run is
@@ -117,6 +134,6 @@ rebuild, remove and re-add the app in the Accessibility list — or run
 self-signed code-signing identity, `build_app.sh` signs with it, and the
 permission survives rebuilds.
 
-**Requirements.** macOS 12+, with the "Hebrew" and "ABC" (or U.S.) input sources enabled.
+**Requirements.** macOS 12+, with two keyboards that use different alphabets.
 
 **License.** MIT.
