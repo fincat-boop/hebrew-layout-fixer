@@ -5,7 +5,7 @@ import IOKit.hidsystem
 /// Watches typing and, when the last three words were typed in the wrong layout
 /// (each a real word once converted, at least two of them gibberish as typed),
 /// retypes the whole run converted and switches the keyboard layout. A single
-/// word is never enough on its own. Backspace right after an auto-fix reverts it.
+/// word is never enough on its own. ⌘Z right after an auto-fix reverts it.
 ///
 /// Cost: two dictionary lookups (~0.1ms each, macOS's built-in spell checker)
 /// per word, only when Space is pressed. Nothing is stored or logged except counts.
@@ -54,7 +54,8 @@ final class AutoSwitcher {
     /// Words finished with a single Space since the caret last jumped (click, arrows, Return…).
     private var history: [String] = []
     private var lastFix: Fix?
-    /// Words the user reverted with Backspace — never auto-fixed again this session.
+    /// Exact runs the user reverted — not auto-fixed again this session. Whole runs, not
+    /// single words: one revert must not switch off common words like "את" for good.
     private var ignored = Set<String>()
     private var loggedCapsMismatch = false
 
@@ -112,18 +113,19 @@ final class AutoSwitcher {
         guard isEnabled, !isExcludedAppFrontmost() else { reset(); return pass }
 
         let flags = event.flags
+        let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+        if keyCode == kVK_ANSI_Z, flags.contains(.maskCommand), !flags.contains(.maskShift), let fix = lastFix {
+            revert(fix)
+            return nil
+        }
         if flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate) {
             reset()
             return pass
         }
 
-        let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
         switch keyCode {
         case kVK_Delete:
-            if let fix = lastFix {
-                revert(fix)
-                return nil
-            }
+            lastFix = nil
             if buffer.isEmpty {
                 reset() // deleting back into earlier text we no longer track exactly
             } else {
@@ -139,7 +141,8 @@ final class AutoSwitcher {
             history.append(word)
             if history.count > Self.maxRunWords { history.removeFirst() }
             // With Caps Lock on, capitals are just how everything comes out — not English on purpose.
-            guard let fix = Self.fix(for: history, ignored: ignored, capsLock: flags.contains(.maskAlphaShift)) else { return pass }
+            guard let fix = Self.fix(for: history, capsLock: flags.contains(.maskAlphaShift)),
+                  !ignored.contains(fix.original.joined(separator: " ")) else { return pass }
             apply(fix)
             return nil // the swallowed Space is retyped after the converted words
 
@@ -222,11 +225,11 @@ final class AutoSwitcher {
 
     private func revert(_ fix: Fix) {
         lastFix = nil
-        ignored.formUnion(zip(fix.original, fix.converted).filter { $0 != $1 }.map(\.0)) // not the Shift words
+        ignored.insert(fix.original.joined(separator: " "))
         let convertedCount = fix.converted.reduce(0) { $0 + $1.count } + fix.converted.count // incl. trailing Space
         replace(charCount: convertedCount, with: fix.original.joined(separator: " ") + " ")
         InputSourceManager.selectLayout(for: fix.direction == .englishToHebrew ? .hebrewToEnglish : .englishToHebrew)
-        Log.write("AutoSwitcher: reverted by Backspace")
+        Log.write("AutoSwitcher: reverted by undo")
     }
 
     private func isExcludedAppFrontmost() -> Bool {
@@ -243,7 +246,7 @@ final class AutoSwitcher {
 
     /// Given the words finished so far (latest last), decides whether the trailing
     /// words were typed in the wrong layout and returns the run to convert.
-    static func fix(for words: [String], ignored: Set<String> = [], capsLock: Bool = false) -> Fix? {
+    static func fix(for words: [String], capsLock: Bool = false) -> Fix? {
         let isShifted = { (word: String) in !capsLock && Self.isShifted(word) }
         guard let latest = words.last, !isShifted(latest) else { return nil }
         // Latest first; stop at the first word that can't be a wrong-layout word.
@@ -252,19 +255,21 @@ final class AutoSwitcher {
         var direction: ConversionDirection?
         for word in words.reversed() {
             if isShifted(word) { run.insert((word, nil), at: 0); continue }
-            guard !ignored.contains(word), let r = reading(for: word), r.targetIsWord,
-                  direction.map({ $0 == r.direction }) ?? true else { break }
+            // A word no dictionary knows (slang, a name, a typo) goes along with the words after it.
+            guard let r = reading(for: word), direction.map({ $0 == r.direction }) ?? true,
+                  r.targetIsWord || (direction != nil && r.couldBeHebrewSlang && (capsLock || word.first?.isUppercase != true))
+            else { break }
             direction = r.direction
             run.insert((word, r), at: 0)
         }
-        let lastWords = run.compactMap(\.reading).suffix(runLength)
+        let lastWords = run.compactMap(\.reading).filter(\.targetIsWord).suffix(runLength)
         guard let direction, lastWords.count == runLength,
               lastWords.filter({ !$0.sourceIsWord }).count >= minGibberish else { return nil }
 
         // Earlier words join the run too, but a word that is real as typed only joins
         // if nothing came before it: in "יש deploy …" the "יש" is Hebrew, not "ha".
         if run.count < words.count {
-            while run.compactMap(\.reading).count > runLength, let first = run.first,
+            while run.compactMap(\.reading).filter(\.targetIsWord).count > runLength, let first = run.first,
                   first.reading?.sourceIsWord ?? true { run.removeFirst() }
         }
         while let first = run.first, first.reading == nil { run.removeFirst() } // nothing to retype there
@@ -288,10 +293,29 @@ final class AutoSwitcher {
         let targetIsWord: Bool
         /// The typed word is itself a real word in its own language.
         let sourceIsWord: Bool
+
+        /// In neither dictionary, but spelled like Hebrew once converted.
+        var couldBeHebrewSlang: Bool {
+            direction == .englishToHebrew && !targetIsWord && !sourceIsWord && AutoSwitcher.isSpelledLikeHebrew(converted)
+        }
+
+        /// Above 0 = typed in the wrong layout, below 0 = fine as typed, 0 = can't tell.
+        var score: Int {
+            if targetIsWord != sourceIsWord { return targetIsWord ? 2 : -2 }
+            if targetIsWord || couldBeHebrewSlang { return 0 }
+            return direction == .englishToHebrew ? -2 : 0
+        }
+    }
+
+    /// Final letters (ךםןףץ) only end a word, and כ/מ/נ never do. Rules out most English names.
+    static func isSpelledLikeHebrew(_ word: String) -> Bool {
+        let letters = word.filter(isHebrewLetter)
+        guard let last = letters.last else { return false }
+        return !letters.dropLast().contains { "ךםןףץ".contains($0) } && !"כמנ".contains(last)
     }
 
     /// Characters that are the same in both layouts and may end a word ("akuo?").
-    private static let passthrough: Set<Character> = ["?", "!"]
+    private static let passthrough: Set<Character> = ["?", "!", ":", "-", "\""]
 
     /// How one word reads on its own. nil = can't be a wrong-layout word at all
     /// (mixed scripts, digits, too long).
@@ -320,11 +344,19 @@ final class AutoSwitcher {
         let targetIsWord = !target.isEmpty && !geresh && isWord(target, language: targetLang)
         // The spell checker lets any all-capitals word through (acronyms): "AKUO" is checked as "akuo".
         let sourceIsWord = !source.isEmpty && isWord(source.lowercased(), language: sourceLang)
+            && !(direction == .englishToHebrew && isFalseEnglish(source.lowercased(), typed: word))
         return Reading(converted: converted, direction: direction, targetIsWord: targetIsWord, sourceIsWord: sourceIsWord)
     }
 
-    private static func isHebrewLetter(_ c: Character) -> Bool {
+    static func isHebrewLetter(_ c: Character) -> Bool {
         c.unicodeScalars.contains { (0x05D0...0x05EA).contains($0.value) }
+    }
+
+    /// What the English dictionary accepts but is really a very common Hebrew word:
+    /// "t," את, ",i" תן, "tbh" אני, "fi" כן, "chi" בין, "ku" לו.
+    private static func isFalseEnglish(_ source: String, typed: String) -> Bool {
+        (source.count == 1 && !["a", "i"].contains(source)) || typed.hasPrefix(",")
+            || ["tbh", "fi", "chi", "ku"].contains(source)
     }
 
     private static func trimmed(_ s: String) -> String {

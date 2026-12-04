@@ -9,9 +9,9 @@
     <key>CFBundleIdentifier</key>
     <string>com.local.hebrewlayoutfixer</string>
     <key>CFBundleVersion</key>
-    <string>1.5</string>
+    <string>1.6</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.5</string>
+    <string>1.6</string>
     <key>CFBundleExecutable</key>
     <string>HebrewLayoutFixer</string>
     <key>CFBundlePackageType</key>

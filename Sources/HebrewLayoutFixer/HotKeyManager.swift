@@ -8,6 +8,8 @@ final class HotKeyManager {
     static let shared = HotKeyManager()
 
     private var hotKeyRef: EventHotKeyRef?
+    /// A fix is running; a second press meanwhile would undo it halfway. Main thread only.
+    private var isFixing = false
     private let signature: OSType = {
         let chars: [UInt8] = Array("HLFX".utf8)
         return OSType(chars[0]) << 24 | OSType(chars[1]) << 16 | OSType(chars[2]) << 8 | OSType(chars[3])
@@ -22,9 +24,11 @@ final class HotKeyManager {
             var hotKeyID = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
             Log.write("hotkey event received, id=\(hotKeyID.id)")
-            if hotKeyID.id == 1 {
+            if hotKeyID.id == 1, !HotKeyManager.shared.isFixing {
+                HotKeyManager.shared.isFixing = true
                 DispatchQueue.global(qos: .userInitiated).async {
                     TextReplacer.fixSelectedText()
+                    DispatchQueue.main.async { HotKeyManager.shared.isFixing = false }
                 }
             }
             return noErr

@@ -37,7 +37,7 @@ enum TextReplacer {
         Log.write("fixSelectedText: Accessibility path failed/unsupported for whole field, falling back to select-all + clipboard")
         postKeystroke(keyCode: CGKeyCode(kVK_ANSI_A), flags: .maskCommand)
         usleep(30_000)
-        if !copyConvertPaste() {
+        if !copyConvertPaste(wholeField: true) {
             NSSound.beep()
         }
     }
@@ -62,12 +62,12 @@ enum TextReplacer {
         }
         Log.write("fixEntireFieldViaAccessibility: field has \(fullText.count) chars")
 
-        guard let direction = LayoutMap.detectDirection(for: fullText) else {
-            Log.write("fixEntireFieldViaAccessibility: no clear direction - beeping")
-            NSSound.beep()
+        let result = smartConvert(fullText, force: false)
+        guard let direction = result.direction else {
+            Log.write("fixEntireFieldViaAccessibility: no wrong-layout words, left as is")
             return true // handled (nothing to do), don't fall back
         }
-        let converted = LayoutMap.convert(fullText, direction: direction)
+        let converted = result.text
 
         let setResult = AXUIElementSetAttributeValue(axElement, kAXValueAttribute as CFString, converted as CFTypeRef)
         Log.write("fixEntireFieldViaAccessibility: setResult=\(setResult.rawValue)")
@@ -105,12 +105,13 @@ enum TextReplacer {
         }
         Log.write("fixViaAccessibility: selection has \(selectedText.count) chars")
 
-        guard let direction = LayoutMap.detectDirection(for: selectedText) else {
+        let result = smartConvert(selectedText, force: true)
+        guard let direction = result.direction else {
             Log.write("fixViaAccessibility: no clear direction - beeping")
             NSSound.beep()
             return true // handled (nothing to do), don't fall back to clipboard
         }
-        let converted = LayoutMap.convert(selectedText, direction: direction)
+        let converted = result.text
 
         let setResult = AXUIElementSetAttributeValue(axElement, kAXSelectedTextAttribute as CFString, converted as CFTypeRef)
         Log.write("fixViaAccessibility: setResult=\(setResult.rawValue)")
@@ -138,7 +139,7 @@ enum TextReplacer {
     /// (i.e. there was nothing selected) — the caller uses that to decide whether
     /// to fall through to a broader selection (e.g. select-all).
     @discardableResult
-    private static func copyConvertPaste() -> Bool {
+    private static func copyConvertPaste(wholeField: Bool = false) -> Bool {
         let pasteboard = NSPasteboard.general
         let originalContents = pasteboard.string(forType: .string)
         let originalChangeCount = pasteboard.changeCount
@@ -155,19 +156,23 @@ enum TextReplacer {
               let copiedText = pasteboard.string(forType: .string),
               !copiedText.isEmpty else {
             Log.write("copyConvertPaste: copy didn't produce new pasteboard text (changeCount unchanged or empty)")
-            restore(originalContents, to: pasteboard)
+            // Untouched clipboard stays untouched: rewriting it would drop images and formatting.
+            if pasteboard.changeCount != originalChangeCount { restore(originalContents, to: pasteboard) }
             return false
         }
         Log.write("copyConvertPaste: copied \(copiedText.count) chars")
 
-        guard let direction = LayoutMap.detectDirection(for: copiedText) else {
+        let result = smartConvert(copiedText, force: !wholeField)
+        // Whole field with nothing to fix: the same text is pasted back, because leaving
+        // everything selected would let the next key typed erase it.
+        guard result.direction != nil || wholeField else {
             Log.write("copyConvertPaste: no clear direction - beeping")
             restore(originalContents, to: pasteboard)
             NSSound.beep()
             return true // something WAS selected, we just couldn't tell a direction
         }
-        let converted = LayoutMap.convert(copiedText, direction: direction)
-        Log.write("copyConvertPaste: pasting")
+        let converted = result.text
+        Log.write("copyConvertPaste: pasting\(result.direction == nil ? " (no wrong-layout words, unchanged)" : "")")
 
         pasteboard.clearContents()
         pasteboard.setString(converted, forType: .string)
@@ -181,8 +186,15 @@ enum TextReplacer {
         // stale content instead.
         usleep(600_000)
         restore(originalContents, to: pasteboard)
-        InputSourceManager.selectLayout(for: direction)
+        if let direction = result.direction { InputSourceManager.selectLayout(for: direction) }
         return true
+    }
+
+    /// The spell checker belongs to the main thread; one hop per word keeps typing smooth on long texts.
+    private static func smartConvert(_ text: String, force: Bool) -> SmartConverter.Result {
+        SmartConverter.convert(text, force: force) { word in
+            DispatchQueue.main.sync { AutoSwitcher.reading(for: word) }
+        }
     }
 
     private static func restore(_ contents: String?, to pasteboard: NSPasteboard) {
